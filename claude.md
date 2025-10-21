@@ -182,6 +182,12 @@ Both mechanics are configurable in [fission_fusion.py](meltingpot/configs/substr
   - Action space validation test
   - Single step execution test
   - Multi-step execution test (10 steps)
+- **[record_fission_fusion_video.py](record_fission_fusion_video.py)** - Video recording script
+  - Records episodes to MP4 video files
+  - Uses random agents for demonstration
+  - Captures top-down WORLD.RGB view
+  - Configurable FPS (10), resolution (4x scale), and episode length (500 steps)
+  - Outputs to `videos/` directory
 
 ### Documentation
 
@@ -351,6 +357,30 @@ Create variants with different maps and configurations:
 - **Leadership mechanics**: Fused group leader gets enhanced vision
 - **Cooperative fission**: Multiple prey trigger together for stronger effect
 
+## Critical Bug Fixes
+
+### Bug #1: Fused Prey Still Counted in Group Defense (FIXED)
+**Symptom**: Predators getting confused and achieving zero successful hunts
+**Root Cause**: When prey fused, absorbed prey were set to wait state but `dead` flag wasn't set to true. This caused them to still pass `alive()` checks and be counted in group defense calculations.
+**Fix Applied**:
+1. Set `dead = true` when absorbing prey in fusion ([components.lua:1082-1084](meltingpot/lua/levels/fission_fusion/components.lua#L1082-L1084))
+2. Add `alive()` check in `_countGroupSize()` ([components.lua:315-316](meltingpot/lua/levels/fission_fusion/components.lua#L315-L316))
+**Result**: Predators went from 0 successful hunts to 2-4 successful hunts per 500-step episode
+
+### Bug #2: Predators Targeting Invisible Fused Prey (FIXED)
+**Symptom**: After Bug #1 fix, predators still firing beam aimlessly at invisible targets
+**Root Cause**: Absorbed prey gameObjects still exist in the simulation (in wait state). When predator beams hit them, `AvatarEdible:onHit()` was called and processed the hit even though the prey was marked as dead.
+**Fix Applied**: Added `alive()` check at start of `onHit()` to immediately return if prey is dead ([components.lua:346-349](meltingpot/lua/levels/fission_fusion/components.lua#L346-L349))
+```lua
+function AvatarEdible:onHit(hitterObject, hitName)
+  -- Ignore hits on dead/absorbed prey (e.g., prey that have been fused)
+  if not self:alive() then
+    return
+  end
+  -- ... rest of hit processing
+```
+**Result**: Predators now properly ignore absorbed prey and only target alive prey
+
 ## Known Limitations
 
 1. **Fixed Player Count**: Cannot dynamically add players - fission respawns existing dead prey
@@ -366,6 +396,7 @@ Create variants with different maps and configurations:
 - Fission creatively works within fixed-player constraint
 - Python 3.11+ required (MeltingPot dependency)
 - All tests pass on WSL2 Linux environment
+- **Critical fixes applied**: Absorbed prey properly marked as dead and ignored by predator beams
 
 ## Summary
 
