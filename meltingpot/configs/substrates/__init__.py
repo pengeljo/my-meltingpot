@@ -95,6 +95,7 @@ SUBSTRATES: Set[str] = frozenset({
     'daycare',
     'externality_mushrooms__dense',
     'factory_commons__either_or',
+    'fission_fusion__open',
     'fruit_market__concentric_rivers',
     'gift_refinements',
     'hidden_agenda',
