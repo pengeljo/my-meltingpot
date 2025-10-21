@@ -312,22 +312,25 @@ function AvatarEdible:_countGroupSize(targetRole)
   local objectsWithTargetRoleNearby = {}
   for _, object in pairs(objectsNearby) do
     if object:hasComponent('Role') and isTargetRole(object) then
-      if object:getComponent('Stamina'):getBand() ~= 'red' then
-        -- Never count avatars with stamina currently in the 'red' band.
-        if object:hasComponent('InteractEatAcorn') then
-          -- Prey have the 'InteractEatAcorn' component.
-          if not object:getComponent('InteractEatAcorn'):isEating() then
-            -- Prey only count if they are not currently eating an acorn.
+      -- Check if avatar is alive (not dead or fused into another)
+      if object:hasComponent('AvatarEdible') and object:getComponent('AvatarEdible'):alive() then
+        if object:getComponent('Stamina'):getBand() ~= 'red' then
+          -- Never count avatars with stamina currently in the 'red' band.
+          if object:hasComponent('InteractEatAcorn') then
+            -- Prey have the 'InteractEatAcorn' component.
+            if not object:getComponent('InteractEatAcorn'):isEating() then
+              -- Prey only count if they are not currently eating an acorn.
+              groupSize = groupSize + 1
+              table.insert(objectsWithTargetRoleNearby, object)
+            end
+          else
+            -- Predators do not have the 'InteractEatAcorn' component.
             groupSize = groupSize + 1
             table.insert(objectsWithTargetRoleNearby, object)
           end
-        else
-          -- Predators do not have the 'InteractEatAcorn' component.
-          groupSize = groupSize + 1
-          table.insert(objectsWithTargetRoleNearby, object)
-        end
-      end
-    end
+        end  -- end stamina check
+      end  -- end alive check
+    end  -- end role check
   end
   return groupSize, objectsWithTargetRoleNearby
 end
@@ -340,6 +343,11 @@ function AvatarEdible:_beEaten()
 end
 
 function AvatarEdible:onHit(hitterObject, hitName)
+  -- Ignore hits on dead/absorbed prey (e.g., prey that have been fused)
+  if not self:alive() then
+    return
+  end
+
   local selfRole = self.gameObject:getComponent('Role')
   if hitName == 'predator' and selfRole:isPrey() then
     local preyGroupSize, preyNearby = self:_countGroupSize('prey')
@@ -1008,20 +1016,40 @@ function FusionHandler:setFusionSize(size)
 end
 
 function FusionHandler:_findNearbyPrey()
-  local layer = self.gameObject:getLayer()
-  local transform = self.gameObject:getComponent('Transform')
-  local objectsNearby = transform:queryDisc(layer, self._config.fusionRadius)
+  -- Find nearby prey to fuse with
+  -- Similar approach to _findWaitingPrey: iterate through all players
+  local sim = self.gameObject.simulation
+  local myTransform = self.gameObject:getComponent('Transform')
+  local myPos = myTransform:getPosition()
+  local numPlayers = sim:getNumPlayers()
 
   local nearbyPrey = {}
-  for _, object in pairs(objectsNearby) do
-    if object:hasComponent('Role') and
-       object:getComponent('Role'):isPrey() and
-       object ~= self.gameObject then
-      -- Check if prey is alive and not eating
-      if object:getComponent('AvatarEdible'):alive() then
-        if object:hasComponent('InteractEatAcorn') and
-           not object:getComponent('InteractEatAcorn'):isEating() then
-          table.insert(nearbyPrey, object)
+
+  for i = 0, numPlayers - 1 do
+    local otherAvatar = sim:getAvatarFromIndex(i + 1)
+    if otherAvatar and otherAvatar ~= self.gameObject then
+      if otherAvatar:hasComponent('Role') and
+         otherAvatar:getComponent('Role'):isPrey() then
+        -- Check if alive
+        if otherAvatar:hasComponent('AvatarEdible') and
+           otherAvatar:getComponent('AvatarEdible'):alive() then
+          -- Check if nearby (within fusion radius)
+          local otherTransform = otherAvatar:getComponent('Transform')
+          local otherPos = otherTransform:getPosition()
+          local dx = math.abs(myPos[1] - otherPos[1])
+          local dy = math.abs(myPos[2] - otherPos[2])
+
+          if dx <= self._config.fusionRadius and dy <= self._config.fusionRadius then
+            -- Check if not eating (only if component exists)
+            local canFuse = true
+            if otherAvatar:hasComponent('InteractEatAcorn') then
+              canFuse = not otherAvatar:getComponent('InteractEatAcorn'):isEating()
+            end
+
+            if canFuse then
+              table.insert(nearbyPrey, otherAvatar)
+            end
+          end
         end
       end
     end
@@ -1053,6 +1081,12 @@ function FusionHandler:performFusion()
     local preyAvatar = preyObject:getComponent('Avatar')
     local deadState = preyAvatar:getWaitState()
     preyObject:setState(deadState)
+
+    -- IMPORTANT: Mark as dead so they're not counted in group defense
+    -- This prevents predators from being confused by "invisible" fused prey
+    if preyObject:hasComponent('AvatarEdible') then
+      preyObject:getComponent('AvatarEdible').dead = true
+    end
 
     events:add('prey_fused_into_group', 'dict',
                'absorbed_player_index', preyAvatar:getIndex(),
