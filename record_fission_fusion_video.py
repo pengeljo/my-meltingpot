@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """
-Record a video of the fission_fusion environment with random agents.
+Record a video of the fission_fusion environment with trained predators.
 
-This script demonstrates the fission-fusion mechanics by running random agents
-and recording the episode to a video file.
+This script demonstrates the fission-fusion mechanics with trained predator bots
+and random prey (since prey bots weren't trained for fission/fusion).
 """
 
 import os
 import sys
 import cv2
+import dm_env
 import numpy as np
 from typing import Optional
 
 from meltingpot import substrate
+from meltingpot import bot as meltingpot_bot
 from meltingpot.configs.substrates import fission_fusion__open
 
 
@@ -129,15 +131,17 @@ def record_episode(
     num_steps: int = 500,
     fps: int = 10,
     scale_factor: int = 4,
+    use_trained_predators: bool = True,
 ):
     """
-    Record an episode of fission_fusion with random agents.
+    Record an episode of fission_fusion with trained predators and random prey.
 
     Args:
         video_path: Where to save the video
         num_steps: Number of steps to run
         fps: Video frames per second
         scale_factor: How much to scale up the video
+        use_trained_predators: If True, use trained neural network predators
     """
     print("=" * 60)
     print("Fission-Fusion Video Recording")
@@ -151,6 +155,7 @@ def record_episode(
     print(f"Players: {num_players} ({roles.count('predator')} predators, {roles.count('prey')} prey)")
     print(f"Max steps: {num_steps}")
     print(f"Action space: 10 actions (including FISSION and FUSION)")
+    print(f"Predators: {'Trained neural networks' if use_trained_predators else 'Random'}")
     print()
 
     # Build environment
@@ -158,13 +163,36 @@ def record_episode(
     env = substrate.build('fission_fusion__open', roles=roles)
     print("✓ Environment created")
 
-    # Create random agents
-    print("\nCreating random agents...")
+    # Create agents - trained predators, random prey
+    print("\nCreating agents...")
     agents = []
+    policies = []
+
+    # Bot names for trained predators
+    predator_bot_names = [
+        'predator_prey__open__basic_predator_0',
+        'predator_prey__open__basic_predator_1',
+    ]
+
+    predator_idx = 0
     for i, role in enumerate(roles):
-        agent = RandomAgent(num_actions=10, role=role)
-        agents.append(agent)
-    print(f"✓ Created {len(agents)} random agents")
+        if role == 'predator' and use_trained_predators:
+            # Use trained predator bot
+            bot_name = predator_bot_names[predator_idx % len(predator_bot_names)]
+            print(f"  Player {i} (predator): {bot_name} [TRAINED]")
+            policy = meltingpot_bot.build(bot_name)
+            policies.append(policy)
+            agents.append(None)  # Placeholder, will use policy
+            predator_idx += 1
+        else:
+            # Use random agent for prey (and predators if not using trained)
+            agent_type = "random prey" if role == 'prey' else "random predator"
+            print(f"  Player {i} ({role}): {agent_type}")
+            agent = RandomAgent(num_actions=10, role=role)
+            agents.append(agent)
+            policies.append(None)  # Placeholder, will use agent
+
+    print(f"✓ Created {len(agents)} agents ({sum(1 for p in policies if p is not None)} trained bots)")
 
     # Create video recorder
     print(f"\nInitializing video recorder...")
@@ -175,9 +203,18 @@ def record_episode(
         print("\nStarting episode...")
         timestep = env.reset()
 
-        # Reset agents
+        # Initialize policy states for trained bots
+        policy_states = []
+        for policy in policies:
+            if policy is not None:
+                policy_states.append(policy.initial_state())
+            else:
+                policy_states.append(None)
+
+        # Reset random agents
         for agent in agents:
-            agent.reset()
+            if agent is not None:
+                agent.reset()
 
         step_count = 0
         total_rewards = [0.0] * num_players
@@ -202,12 +239,24 @@ def record_episode(
             else:
                 print(f"Warning: No RGB frame at step {step_count}")
 
-            # Get actions from agents
+            # Get actions from agents (mix of trained and random)
             actions = []
-            for i, agent in enumerate(agents):
-                obs = timestep.observation[i]
-                action, _ = agent.step(obs, {'step': step_count})
-                actions.append(int(action))
+            for i in range(num_players):
+                if policies[i] is not None:
+                    # Use trained policy - create per-player timestep
+                    player_timestep = dm_env.TimeStep(
+                        step_type=timestep.step_type,
+                        reward=timestep.reward[i] if timestep.reward else None,
+                        discount=timestep.discount,
+                        observation=timestep.observation[i]
+                    )
+                    action, policy_states[i] = policies[i].step(player_timestep, policy_states[i])
+                    actions.append(int(action))
+                else:
+                    # Use random agent
+                    obs = timestep.observation[i]
+                    action, _ = agents[i].step(obs, {'step': step_count})
+                    actions.append(int(action))
 
             # Step environment
             timestep = env.step(actions)
@@ -227,8 +276,9 @@ def record_episode(
         # Print final stats
         print("\nFinal Statistics:")
         print(f"  Total steps: {step_count}")
-        print(f"  Predator rewards: {total_rewards[:3]}")
-        print(f"  Prey rewards: {total_rewards[3:]}")
+        predator_count = roles.count('predator')
+        print(f"  Predator rewards: {total_rewards[:predator_count]}")
+        print(f"  Prey rewards: {total_rewards[predator_count:]}")
         print(f"  Total frames recorded: {recorder.frame_count}")
 
     finally:
@@ -252,14 +302,18 @@ def main():
     video_dir = "videos"
     os.makedirs(video_dir, exist_ok=True)
 
-    video_path = os.path.join(video_dir, "fission_fusion_demo.mp4")
+    video_path = os.path.join(video_dir, "fission_fusion_trained_predators.mp4")
 
-    # Record episode
+    # Record episode with trained predators
+    print("\nThis will record fission-fusion with TRAINED PREDATORS")
+    print("(Prey will still be random since they weren't trained for fission/fusion)\n")
+
     record_episode(
         video_path=video_path,
         num_steps=500,  # 500 steps = ~50 seconds at 10 fps
         fps=10,
         scale_factor=4,  # Scale up 4x for better visibility
+        use_trained_predators=True,  # Use trained neural network predators!
     )
 
     return 0

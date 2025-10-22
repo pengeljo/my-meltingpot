@@ -947,6 +947,13 @@ function FissionHandler:performFission()
     self.gameObject:getComponent('AvatarAnimation'):armsUp()
   end
 
+  -- Reset fusion size since we've split up
+  if self.gameObject:hasComponent('FusionHandler') then
+    local fusionHandler = self.gameObject:getComponent('FusionHandler')
+    fusionHandler:setFusionSize(1)
+    fusionHandler:resetAppearance()
+  end
+
   events:add('prey_fissioned', 'dict',
              'player_index', avatar:getIndex(),
              'fission_count', actualFissionCount)
@@ -1108,7 +1115,17 @@ function FusionHandler:performFusion()
     self.gameObject:getComponent('AvatarAnimation'):armsUp()
   end
 
+  -- Note: To add visual distinction for fused prey, you would need to:
+  -- 1. Add a "fused" state with darker palette to StateManager in Python config
+  -- 2. Switch to that state here: self.gameObject:setState(fusedStateName)
+  -- For now, raised arms provide temporary visual feedback
+
   return true
+end
+
+function FusionHandler:resetAppearance()
+  -- Placeholder for future state-based appearance reset
+  -- Would switch back to normal state when fission occurs
 end
 
 function FusionHandler:registerUpdaters(updaterRegistry)
