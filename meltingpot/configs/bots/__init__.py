@@ -1790,6 +1790,17 @@ BOT_CONFIGS: Mapping[str, BotConfig] = immutabledict.immutabledict(
         model='basic_prey_2',
         roles=('prey',),
     ),
+    # Fission-fusion predators (reusing predator_prey models since mechanics are identical)
+    fission_fusion__open__basic_predator_0=saved_model(
+        substrate='fission_fusion__open',
+        model='basic_predator_0',
+        roles=('predator',),
+    ),
+    fission_fusion__open__basic_predator_1=saved_model(
+        substrate='fission_fusion__open',
+        model='basic_predator_1',
+        roles=('predator',),
+    ),
     predator_prey__open__smart_prey_0=saved_model(
         substrate='predator_prey__open',
         model='smart_prey_0',
